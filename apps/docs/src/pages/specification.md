@@ -125,7 +125,8 @@ Whitespace is otherwise insignificant except inside literals.
 
 Assignment binds a value to a name. Assigning to an existing name replaces its
 value. Variables do not require declarations and may hold values of different
-types over time.
+types over time. A dot assignment updates an instance property; an indexed
+assignment updates an array element or invokes an instance's `[]=` method.
 
 ```abel
 answer = 6 * 7
@@ -201,7 +202,80 @@ fn square(value) {
 Function names share the same namespace as variables. Declaring a function
 assigns a callable function value to its name.
 
-### 4.7 Return statements
+### 4.7 Classes
+
+Classes define user-created types. A class body contains methods declared
+with `fn`. Calling a class creates an instance and calls its optional `init`
+method with the supplied arguments.
+
+```abel
+class Matrix {
+    fn init(rows) {
+        values = rows
+    }
+
+    fn row(index) {
+        return values[index]
+    }
+}
+
+matrix = Matrix([[1, 2], [3, 4]])
+matrix.values = [[5, 6], [7, 8]]
+first_row = matrix.row(0)
+```
+
+Fields are dynamic. Inside a method, names resolve first to parameters and
+local bindings, then to the instance's fields and methods, and then to
+surrounding lexical bindings. An assignment updates the nearest existing
+binding. If no binding exists and the method has an instance, the assignment
+creates an instance field. Loop variables and function declarations create
+local bindings. Outside methods, property access and assignment use dot syntax.
+Fields and methods share a namespace; a field with the same name as a method
+takes precedence on that instance.
+
+`class` is contextual syntax, not a reserved keyword. It starts a class
+declaration when followed by a class name, so existing uses of `class` as an
+identifier remain valid.
+
+Operator methods use the operator they implement as their name. The instance
+is implicit and is accessed through its fields and methods directly.
+
+```abel
+class Vector {
+    fn init(x_value, y_value) {
+        x = x_value
+        y = y_value
+    }
+
+    fn +(other) {
+        return Vector(x + other.x, y + other.y)
+    }
+
+    fn [](index) {
+        if index == 0 { return x }
+        return y
+    }
+
+    fn []=(index, value) {
+        if index == 0 { x = value } else { y = value }
+    }
+}
+```
+
+The supported overload declarations are `+`, `-`, `*`, `/`, `%`, `<`, `<=`,
+`>`, `>=`, `==`, `!=`, `[]`, and `[]=`. A binary overload receives the
+right-hand operand as its only parameter. The indexing getter receives the
+index, and the setter receives the index and assigned value; the setter's
+return value is ignored. Comparison and equality overloads must return a
+boolean. Dispatch uses the left operand's class. A missing arithmetic or
+ordering overload is a runtime error; classes without `==` or `!=` overloads
+use instance identity. Built-in values retain their existing operator
+behavior.
+
+If a class has no `init` method, it accepts no constructor arguments.
+Inheritance and static members are not part of v0.1.
+
+### 4.8 Return statements
 
 `return` exits the current function and optionally provides a value.
 
@@ -226,7 +300,7 @@ statements, and function arguments.
 
 Operators are listed from highest to lowest precedence:
 
-1. Function calls and array indexing
+1. Function calls, property access, and indexing
 2. Unary `-` and `not`
 3. `*`, `/`, `%`
 4. `+`, `-`
@@ -252,13 +326,15 @@ message = "Abel " + "language"
 ```
 
 Division by zero is a runtime error. Applying an arithmetic operator to
-unsupported types is a runtime error.
+unsupported built-in types is a runtime error. For instances, supported
+operators dispatch to the corresponding class method.
 
 ### 5.3 Comparison and equality
 
 The ordering operators compare numbers. Equality operators compare values of
-the same type and return a boolean. Values of different types are unequal,
-except that `null == null` is `true`.
+the same type and return a boolean. Values of different built-in types are
+unequal, except that `null == null` is `true`. Instances may define these
+operators with class methods; otherwise instance equality uses identity.
 
 Arrays are equal when they have the same length and corresponding elements are
 equal. Equality does not mutate either operand.
@@ -275,6 +351,8 @@ including zero, empty strings, and empty arrays.
 
 A call evaluates its function expression and then evaluates its arguments from
 left to right. The number of arguments must match the number of parameters.
+Calling a class constructs an instance and passes the arguments to its `init`
+method, if present.
 
 ```abel
 fn add(left, right) {
@@ -306,7 +384,8 @@ The index must be a number representing a valid whole-number index. An
 invalid, fractional, negative, or out-of-range index is a runtime error.
 
 Array indexing reads an element. An indexed assignment replaces an existing
-element; it does not grow the array.
+element; it does not grow the array. Instances may define `fn [](index)` and
+`fn []=(index, value)` to implement indexed reads and writes.
 
 Slicing, concatenation operators, multidimensional arrays, broadcasting, and
 matrix operations are not part of v0.1.
