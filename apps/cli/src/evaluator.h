@@ -17,13 +17,24 @@
 namespace abel {
 
 struct Callable;
+struct ClassObject;
+struct Instance;
 using Array = std::vector<class Value>;
 
 class Value {
   public:
     using ArrayPtr = std::shared_ptr<Array>;
     using CallablePtr = std::shared_ptr<Callable>;
-    enum class Kind { Number, String, Boolean, Null, Array, Function };
+    enum class Kind {
+        Number,
+        String,
+        Boolean,
+        Null,
+        Array,
+        Function,
+        Class,
+        Instance
+    };
 
     Value();
     explicit Value(double value);
@@ -31,6 +42,8 @@ class Value {
     explicit Value(bool value);
     explicit Value(Array value);
     explicit Value(CallablePtr value);
+    explicit Value(std::shared_ptr<ClassObject> value);
+    explicit Value(std::shared_ptr<Instance> value);
 
     Kind kind() const noexcept;
     bool is_null() const noexcept;
@@ -40,12 +53,15 @@ class Value {
     const Array &as_array() const;
     Array &as_array();
     const CallablePtr &as_callable() const;
+    const std::shared_ptr<ClassObject> &as_class() const;
+    const std::shared_ptr<Instance> &as_instance() const;
     bool truthy() const noexcept;
     std::string to_string() const;
 
   private:
     std::variant<double, std::string, bool, std::monostate, ArrayPtr,
-                 CallablePtr>
+                 CallablePtr, std::shared_ptr<ClassObject>,
+                 std::shared_ptr<Instance>>
         value_;
 };
 
