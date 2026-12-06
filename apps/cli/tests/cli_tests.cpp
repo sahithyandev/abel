@@ -1,6 +1,8 @@
 #include "cli.h"
 
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -81,6 +83,33 @@ void test_errors() {
             "unknown option diagnostic");
 }
 
+void test_file_module_import() {
+    const auto directory =
+        std::filesystem::temp_directory_path() / "abel-module-cli-test";
+    std::filesystem::create_directories(directory);
+    const auto module = directory / "values.abel";
+    const auto main = directory / "main.abel";
+    {
+        std::ofstream file(module);
+        file << "export fn answer() { return 42 }\n";
+    }
+    {
+        std::ofstream file(main);
+        file << "from \"./values.abel\" import answer\nprint(answer())\n";
+    }
+    const auto main_path = main.string();
+    char *args[] = {const_cast<char *>("abel"),
+                    const_cast<char *>(main_path.c_str())};
+    std::istringstream input;
+    std::ostringstream output;
+    std::ostringstream error;
+    require(abel::run_cli(2, args, input, output, error) == 0,
+            "file module program exit code");
+    require(output.str() == "42\n" && error.str().empty(),
+            "CLI resolves relative file modules");
+    std::filesystem::remove_all(directory);
+}
+
 } // namespace
 
 int main() {
@@ -88,6 +117,7 @@ int main() {
     test_stdin_script();
     test_repl_state_and_multiline();
     test_errors();
+    test_file_module_import();
     std::cout << "CLI tests passed\n";
     return EXIT_SUCCESS;
 }

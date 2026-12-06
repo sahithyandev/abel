@@ -4,6 +4,7 @@
 #include "parser.h"
 #include "tokenizer.h"
 
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -94,6 +95,22 @@ int run_source(const std::string &source, const std::string &source_name,
                std::ostream &output, std::ostream &error) {
     try {
         Evaluator evaluator(output);
+        if (source_name != "<stdin>") {
+            const auto source_path =
+                std::filesystem::absolute(source_name).string();
+            evaluator.set_source_path(source_path);
+            evaluator.set_module_loader([](const std::string &path,
+                                           const std::string &) {
+                std::ifstream file(path);
+                if (!file)
+                    throw RuntimeError(RuntimeErrorCategory::InvalidArgument,
+                                       "cannot open module '" + path + "'", 1,
+                                       1);
+                std::ostringstream source;
+                source << file.rdbuf();
+                return source.str();
+            });
+        }
         evaluator.evaluate(source);
         return 0;
     } catch (const LexError &exception) {
