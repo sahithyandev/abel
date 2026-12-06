@@ -33,9 +33,18 @@ export async function run(source, options) {
   return runtime.run(source);
 }
 
-export async function runNotebook(sources, options) {
+export async function runNotebook(
+  sources,
+  modules = {},
+  sourcePath = "untitled.abelnb",
+  options,
+) {
   const runtime = await createAbelRuntime(options);
-  const cells = runtime.runNotebook(sources);
+  const cells = runtime.runNotebook(
+    sources,
+    new Map(Object.entries(modules)),
+    sourcePath,
+  );
   return Array.from(cells, (cell) => ({
     ok: cell.ok,
     output: cell.output,

@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save, message as showMessage } from "@tauri-apps/plugin-dialog";
 import { exists, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { runNotebook } from "@abel/wasm";
+import { resolveNotebookModules } from "./module-loader";
 import {
   makeCell,
   newNotebook,
@@ -151,9 +152,16 @@ function App() {
     setRunning(true);
     setMessage("Evaluating…");
     try {
-      const results = await runNotebook(
-        notebook.cells.slice(0, endIndex + 1).map((cell) => cell.source),
+      const sources = notebook.cells
+        .slice(0, endIndex + 1)
+        .map((cell) => cell.source);
+      const entryPath = currentPath ?? "untitled.abelnb";
+      const modules = await resolveNotebookModules(
+        sources,
+        entryPath,
+        readTextFile,
       );
+      const results = await runNotebook(sources, modules, entryPath);
       setNotebook((current) => ({
         ...current,
         cells: current.cells.map((cell, index) => {
