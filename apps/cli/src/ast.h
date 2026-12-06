@@ -78,6 +78,15 @@ struct IndexExpression final : Expression {
     ExpressionPtr index;
 };
 
+struct MemberExpression final : Expression {
+    MemberExpression(SourceLocation location, ExpressionPtr object,
+                     std::string name)
+        : Expression(location), object(std::move(object)),
+          name(std::move(name)) {}
+    ExpressionPtr object;
+    std::string name;
+};
+
 struct Statement {
     explicit Statement(SourceLocation location) : location(location) {}
     virtual ~Statement() = default;
@@ -137,12 +146,22 @@ struct ForStatement final : Statement {
 struct FunctionStatement final : Statement {
     FunctionStatement(SourceLocation location, std::string name,
                       std::vector<std::string> parameters,
-                      std::unique_ptr<BlockStatement> body)
+                      std::unique_ptr<BlockStatement> body,
+                      std::string operator_name = {})
         : Statement(location), name(std::move(name)),
-          parameters(std::move(parameters)), body(std::move(body)) {}
+          parameters(std::move(parameters)), body(std::move(body)),
+          operator_name(std::move(operator_name)) {}
     std::string name;
     std::vector<std::string> parameters;
     std::unique_ptr<BlockStatement> body;
+    std::string operator_name;
+};
+
+struct ClassStatement final : Statement {
+    ClassStatement(SourceLocation location, std::string name)
+        : Statement(location), name(std::move(name)) {}
+    std::string name;
+    std::vector<std::unique_ptr<FunctionStatement>> methods;
 };
 
 struct ReturnStatement final : Statement {

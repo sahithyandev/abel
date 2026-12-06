@@ -220,6 +220,9 @@ std::vector<Token> tokenize(std::string_view source) {
         case ',':
             kind = TokenKind::Comma;
             break;
+        case '.':
+            kind = TokenKind::Dot;
+            break;
         case '=':
             kind = TokenKind::Assign;
             if (index + 1 < source.size() && source[index + 1] == '=') {

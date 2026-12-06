@@ -38,6 +38,7 @@ enum class TokenKind {
     LeftBrace,
     RightBrace,
     Comma,
+    Dot,
 
     Assign,
     Minus,
