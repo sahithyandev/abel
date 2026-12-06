@@ -277,16 +277,19 @@ class Parser {
 
     ExpressionPtr parse_or() {
         auto expression = parse_and();
-        while (match(TokenKind::Or))
-            expression = binary(previous(), std::move(expression), parse_and());
+        while (match(TokenKind::Or)) {
+            const Token op = previous();
+            expression = binary(op, std::move(expression), parse_and());
+        }
         return expression;
     }
 
     ExpressionPtr parse_and() {
         auto expression = parse_equality();
-        while (match(TokenKind::And))
-            expression =
-                binary(previous(), std::move(expression), parse_equality());
+        while (match(TokenKind::And)) {
+            const Token op = previous();
+            expression = binary(op, std::move(expression), parse_equality());
+        }
         return expression;
     }
 
