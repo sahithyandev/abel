@@ -17,6 +17,27 @@ struct Callable {
                        SourceLocation location) = 0;
 };
 
+struct Environment {
+    explicit Environment(std::shared_ptr<Environment> parent = nullptr)
+        : parent(std::move(parent)) {}
+    std::unordered_map<std::string, Value> values;
+    std::shared_ptr<Environment> parent;
+    std::shared_ptr<Instance> receiver;
+};
+
+struct ClassObject {
+    std::string name;
+    std::unordered_map<std::string, const FunctionStatement *> methods;
+    std::shared_ptr<Environment> closure;
+};
+
+struct Instance {
+    explicit Instance(std::shared_ptr<ClassObject> klass)
+        : klass(std::move(klass)) {}
+    std::shared_ptr<ClassObject> klass;
+    std::unordered_map<std::string, Value> fields;
+};
+
 namespace {
 
 std::string diagnostic(std::string message, std::size_t line,
@@ -25,13 +46,6 @@ std::string diagnostic(std::string message, std::size_t line,
     out << message << " at line " << line << ", column " << column;
     return out.str();
 }
-
-struct Environment {
-    explicit Environment(std::shared_ptr<Environment> parent = nullptr)
-        : parent(std::move(parent)) {}
-    std::unordered_map<std::string, Value> values;
-    std::shared_ptr<Environment> parent;
-};
 
 struct NativeCallable final : Callable {
     NativeCallable(
@@ -55,6 +69,7 @@ struct UserCallable final : Callable {
     std::vector<std::string> parameters;
     const BlockStatement *body;
     std::shared_ptr<Environment> closure;
+    std::shared_ptr<Instance> receiver;
     std::function<Value(const BlockStatement &, std::shared_ptr<Environment>)>
         execute;
     Value call(const std::vector<Value> &arguments,
@@ -65,6 +80,7 @@ struct UserCallable final : Callable {
                                location.column);
         }
         auto environment = std::make_shared<Environment>(closure);
+        environment->receiver = receiver;
         for (std::size_t i = 0; i < parameters.size(); ++i)
             environment->values[parameters[i]] = arguments[i];
         return execute(*body, std::move(environment));
@@ -125,17 +141,33 @@ class Runner {
             return binary_value(*binary);
         if (auto *call = dynamic_cast<const CallExpression *>(&expression)) {
             Value callee = expression_value(*call->callee);
-            if (callee.kind() != Value::Kind::Function)
+            if (callee.kind() != Value::Kind::Function &&
+                callee.kind() != Value::Kind::Class)
                 fail(RuntimeErrorCategory::NotCallable, "value is not callable",
                      expression.location);
             std::vector<Value> arguments;
             for (const auto &argument : call->arguments)
                 arguments.push_back(expression_value(*argument));
-            return callee.as_callable()->call(arguments, expression.location);
+            if (callee.kind() == Value::Kind::Function)
+                return callee.as_callable()->call(arguments,
+                                                  expression.location);
+            if (callee.kind() == Value::Kind::Class)
+                return instantiate(callee.as_class(), arguments,
+                                   expression.location);
+            fail(RuntimeErrorCategory::NotCallable, "value is not callable",
+                 expression.location);
+        }
+        if (auto *member =
+                dynamic_cast<const MemberExpression *>(&expression)) {
+            Value object = expression_value(*member->object);
+            return get_member(object, member->name, expression.location);
         }
         auto *index = dynamic_cast<const IndexExpression *>(&expression);
         Value object = expression_value(*index->object);
         Value position = expression_value(*index->index);
+        if (object.kind() == Value::Kind::Instance)
+            return invoke_operator(object.as_instance(), "[]", {position},
+                                   expression.location);
         return indexed(object, position, expression.location);
     }
 
@@ -155,11 +187,25 @@ class Runner {
             if (auto *variable = dynamic_cast<const VariableExpression *>(
                     assignment->target.get()))
                 assign(variable->name, value);
-            else {
+            else if (auto *member = dynamic_cast<const MemberExpression *>(
+                         assignment->target.get())) {
+                Value object = expression_value(*member->object);
+                if (object.kind() != Value::Kind::Instance)
+                    fail(RuntimeErrorCategory::TypeError,
+                         "property assignment requires an instance",
+                         statement.location);
+                object.as_instance()->fields[member->name] = value;
+            } else {
                 auto *index = dynamic_cast<const IndexExpression *>(
                     assignment->target.get());
                 Value object = expression_value(*index->object);
                 Value position = expression_value(*index->index);
+                if (object.kind() == Value::Kind::Instance) {
+                    (void)invoke_operator(object.as_instance(),
+                                          "[]=", {position, value},
+                                          statement.location);
+                    return;
+                }
                 set_index(object, position, value, statement.location);
             }
             return;
@@ -182,39 +228,24 @@ class Runner {
                 fail(RuntimeErrorCategory::TypeError, "for requires an array",
                      statement.location);
             for (const Value &item : iterable.as_array()) {
-                assign(loop->variable, item);
+                assign(loop->variable, item, false);
                 execute(*loop->body);
             }
             return;
         }
         if (auto *function =
                 dynamic_cast<const FunctionStatement *>(&statement)) {
-            auto callable = std::make_shared<UserCallable>();
-            callable->parameters = function->parameters;
-            callable->body = function->body.get();
-            callable->closure = environment_;
-            callable->execute = [this](const BlockStatement &body,
-                                       std::shared_ptr<Environment> env) {
-                auto saved = environment_;
-                auto saved_function = in_function_;
-                environment_ = std::move(env);
-                in_function_ = true;
-                try {
-                    execute(body);
-                } catch (const ReturnSignal &signal) {
-                    environment_ = std::move(saved);
-                    in_function_ = saved_function;
-                    return signal.value;
-                } catch (...) {
-                    environment_ = std::move(saved);
-                    in_function_ = saved_function;
-                    throw;
-                }
-                environment_ = std::move(saved);
-                in_function_ = saved_function;
-                return Value();
-            };
-            assign(function->name, Value(std::move(callable)));
+            assign(function->name,
+                   Value(make_user_callable(*function, environment_)), false);
+            return;
+        }
+        if (auto *klass = dynamic_cast<const ClassStatement *>(&statement)) {
+            auto value = std::make_shared<ClassObject>();
+            value->name = klass->name;
+            value->closure = environment_;
+            for (const auto &method : klass->methods)
+                value->methods[method->name] = method.get();
+            assign(klass->name, Value(std::move(value)), false);
             return;
         }
         if (auto *returned =
@@ -227,11 +258,21 @@ class Runner {
         }
     }
 
-    Value lookup(const std::string &name, SourceLocation location) const {
+    Value lookup(const std::string &name, SourceLocation location) {
         for (auto current = environment_; current; current = current->parent) {
             auto found = current->values.find(name);
             if (found != current->values.end())
                 return found->second;
+            if (current->receiver) {
+                auto field = current->receiver->fields.find(name);
+                if (field != current->receiver->fields.end())
+                    return field->second;
+                auto method = current->receiver->klass->methods.find(name);
+                if (method != current->receiver->klass->methods.end())
+                    return Value(make_user_callable(
+                        *method->second, current->receiver->klass->closure,
+                        current->receiver));
+            }
         }
         fail(RuntimeErrorCategory::UndefinedName,
              "undefined name '" + name + "'", location);
@@ -254,13 +295,109 @@ class Runner {
         for (const auto &statement : statements)
             execute(*statement);
     }
-    void assign(const std::string &name, const Value &value) {
-        for (auto current = environment_; current; current = current->parent)
+    void assign(const std::string &name, const Value &value,
+                bool create_field_if_missing = true) {
+        std::shared_ptr<Instance> receiver;
+        for (auto current = environment_; current; current = current->parent) {
             if (current->values.count(name)) {
                 current->values[name] = value;
                 return;
             }
+            if (!receiver && current->receiver)
+                receiver = current->receiver;
+            if (current->receiver && current->receiver->fields.count(name)) {
+                current->receiver->fields[name] = value;
+                return;
+            }
+        }
+        if (receiver && create_field_if_missing) {
+            receiver->fields[name] = value;
+            return;
+        }
         environment_->values[name] = value;
+    }
+
+    std::shared_ptr<UserCallable>
+    make_user_callable(const FunctionStatement &function,
+                       std::shared_ptr<Environment> closure,
+                       std::shared_ptr<Instance> receiver = nullptr) {
+        auto callable = std::make_shared<UserCallable>();
+        callable->parameters = function.parameters;
+        callable->body = function.body.get();
+        callable->closure = std::move(closure);
+        callable->receiver = std::move(receiver);
+        callable->execute = [this](const BlockStatement &body,
+                                   std::shared_ptr<Environment> env) {
+            auto saved = environment_;
+            auto saved_function = in_function_;
+            environment_ = std::move(env);
+            in_function_ = true;
+            try {
+                execute(body);
+            } catch (const ReturnSignal &signal) {
+                environment_ = std::move(saved);
+                in_function_ = saved_function;
+                return signal.value;
+            } catch (...) {
+                environment_ = std::move(saved);
+                in_function_ = saved_function;
+                throw;
+            }
+            environment_ = std::move(saved);
+            in_function_ = saved_function;
+            return Value();
+        };
+        return callable;
+    }
+
+    Value get_member(const Value &object, const std::string &name,
+                     SourceLocation location) {
+        if (object.kind() != Value::Kind::Instance)
+            fail(RuntimeErrorCategory::TypeError,
+                 "property access requires an instance", location);
+        auto instance = object.as_instance();
+        auto field = instance->fields.find(name);
+        if (field != instance->fields.end())
+            return field->second;
+        auto method = instance->klass->methods.find(name);
+        if (method != instance->klass->methods.end())
+            return Value(make_user_callable(
+                *method->second, instance->klass->closure, instance));
+        fail(RuntimeErrorCategory::UndefinedName,
+             "undefined property '" + name + "'", location);
+    }
+
+    Value invoke_operator(const std::shared_ptr<Instance> &instance,
+                          const std::string &op,
+                          const std::vector<Value> &arguments,
+                          SourceLocation location) {
+        const std::string key = "@operator:" + op;
+        auto method = instance->klass->methods.find(key);
+        if (method == instance->klass->methods.end())
+            fail(RuntimeErrorCategory::TypeError,
+                 "operator '" + op + "' is not defined for " +
+                     instance->klass->name,
+                 location);
+        return make_user_callable(*method->second, instance->klass->closure,
+                                  instance)
+            ->call(arguments, location);
+    }
+
+    Value instantiate(const std::shared_ptr<ClassObject> &klass,
+                      const std::vector<Value> &arguments,
+                      SourceLocation location) {
+        auto instance = std::make_shared<Instance>(klass);
+        auto initializer = klass->methods.find("init");
+        if (initializer == klass->methods.end()) {
+            if (!arguments.empty())
+                fail(RuntimeErrorCategory::ArityMismatch,
+                     "class without init accepts no arguments", location);
+        } else {
+            (void)make_user_callable(*initializer->second, klass->closure,
+                                     instance)
+                ->call(arguments, location);
+        }
+        return Value(std::move(instance));
     }
     Value literal_value(const LiteralExpression &literal) const {
         switch (literal.kind) {
@@ -287,6 +424,26 @@ class Runner {
         }
         Value left = expression_value(*binary.left),
               right = expression_value(*binary.right);
+        if (left.kind() == Value::Kind::Instance) {
+            const std::string op = operator_name(binary.op);
+            if ((op == "==" || op == "!=") &&
+                !left.as_instance()->klass->methods.count("@operator:" + op)) {
+                const bool equal = right.kind() == Value::Kind::Instance &&
+                                   left.as_instance() == right.as_instance();
+                return Value(op == "==" ? equal : !equal);
+            }
+            if (!op.empty()) {
+                Value result = invoke_operator(left.as_instance(), op, {right},
+                                               binary.location);
+                if ((op == "<" || op == "<=" || op == ">" || op == ">=" ||
+                     op == "==" || op == "!=") &&
+                    result.kind() != Value::Kind::Boolean)
+                    fail(RuntimeErrorCategory::TypeError,
+                         "comparison overload must return a boolean",
+                         binary.location);
+                return result;
+            }
+        }
         if (binary.op == TokenKind::EqualEqual ||
             binary.op == TokenKind::NotEqual)
             return Value(binary.op == TokenKind::EqualEqual
@@ -343,6 +500,35 @@ class Runner {
                  location);
         return object.as_array()[static_cast<std::size_t>(raw)];
     }
+
+    static std::string operator_name(TokenKind kind) {
+        switch (kind) {
+        case TokenKind::Plus:
+            return "+";
+        case TokenKind::Minus:
+            return "-";
+        case TokenKind::Star:
+            return "*";
+        case TokenKind::Slash:
+            return "/";
+        case TokenKind::Percent:
+            return "%";
+        case TokenKind::Less:
+            return "<";
+        case TokenKind::LessEqual:
+            return "<=";
+        case TokenKind::Greater:
+            return ">";
+        case TokenKind::GreaterEqual:
+            return ">=";
+        case TokenKind::EqualEqual:
+            return "==";
+        case TokenKind::NotEqual:
+            return "!=";
+        default:
+            return {};
+        }
+    }
     void set_index(Value &object, const Value &position, const Value &value,
                    SourceLocation location) {
         if (object.kind() != Value::Kind::Array ||
@@ -372,6 +558,10 @@ bool equal_values(const Value &left, const Value &right) {
         return left.as_boolean() == right.as_boolean();
     case Value::Kind::Function:
         return left.as_callable() == right.as_callable();
+    case Value::Kind::Class:
+        return left.as_class() == right.as_class();
+    case Value::Kind::Instance:
+        return left.as_instance() == right.as_instance();
     case Value::Kind::Array:
         if (left.as_array().size() != right.as_array().size())
             return false;
@@ -391,6 +581,8 @@ Value::Value(std::string value) : value_(std::move(value)) {}
 Value::Value(bool value) : value_(value) {}
 Value::Value(Array value) : value_(std::make_shared<Array>(std::move(value))) {}
 Value::Value(CallablePtr value) : value_(std::move(value)) {}
+Value::Value(std::shared_ptr<ClassObject> value) : value_(std::move(value)) {}
+Value::Value(std::shared_ptr<Instance> value) : value_(std::move(value)) {}
 Value::Kind Value::kind() const noexcept {
     return static_cast<Kind>(value_.index());
 }
@@ -404,6 +596,12 @@ const Array &Value::as_array() const { return *std::get<ArrayPtr>(value_); }
 Array &Value::as_array() { return *std::get<ArrayPtr>(value_); }
 const Value::CallablePtr &Value::as_callable() const {
     return std::get<CallablePtr>(value_);
+}
+const std::shared_ptr<ClassObject> &Value::as_class() const {
+    return std::get<std::shared_ptr<ClassObject>>(value_);
+}
+const std::shared_ptr<Instance> &Value::as_instance() const {
+    return std::get<std::shared_ptr<Instance>>(value_);
 }
 bool Value::truthy() const noexcept {
     return kind() != Kind::Null && !(kind() == Kind::Boolean && !as_boolean());
@@ -422,6 +620,10 @@ std::string Value::to_string() const {
         return as_boolean() ? "true" : "false";
     case Kind::Function:
         return "<function>";
+    case Kind::Class:
+        return "<class " + as_class()->name + ">";
+    case Kind::Instance:
+        return "<" + as_instance()->klass->name + " instance>";
     case Kind::Array:
         out << "[";
         for (std::size_t i = 0; i < as_array().size(); ++i) {
@@ -443,7 +645,7 @@ RuntimeError::RuntimeError(RuntimeErrorCategory category, std::string message,
 struct Evaluator::State {
     std::shared_ptr<Environment> globals;
     std::ostream *output;
-    std::vector<std::shared_ptr<Program>> repl_programs;
+    std::vector<std::shared_ptr<Program>> programs;
 };
 
 Evaluator::Evaluator(std::ostream &output) : state_(std::make_shared<State>()) {
@@ -530,13 +732,15 @@ Value Evaluator::evaluate(const Program &program) {
 }
 std::optional<Value> Evaluator::evaluate_repl(Program program) {
     auto retained = std::make_shared<Program>(std::move(program));
+    state_->programs.push_back(retained);
     const auto result =
         Runner(*state_->output, state_->globals).run_repl(*retained);
-    state_->repl_programs.push_back(std::move(retained));
     return result;
 }
 Value Evaluator::evaluate(std::string_view source) {
-    return evaluate(parse(source));
+    auto retained = std::make_shared<Program>(parse(source));
+    state_->programs.push_back(retained);
+    return evaluate(*retained);
 }
 const Value &Evaluator::lookup(const std::string &name) const {
     auto found = state_->globals->values.find(name);

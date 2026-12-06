@@ -37,6 +37,9 @@ class Parser {
     std::size_t current_ = 0;
 
     const Token &peek() const { return tokens_[current_]; }
+    const Token &look(std::size_t offset) const {
+        return tokens_[current_ + offset];
+    }
     const Token &previous() const { return tokens_[current_ - 1]; }
     bool check(TokenKind kind) const { return peek().kind == kind; }
 
@@ -81,6 +84,9 @@ class Parser {
             return parse_for(previous());
         if (match(TokenKind::Fn))
             return parse_function(previous());
+        if (check(TokenKind::Identifier) && peek().lexeme == "class" &&
+            look(1).kind == TokenKind::Identifier)
+            return parse_class();
         if (match(TokenKind::Return))
             return parse_return(previous());
         return parse_expression_or_assignment();
@@ -162,6 +168,85 @@ class Parser {
             location(start), name.lexeme, std::move(parameters), parse_block());
     }
 
+    StatementPtr parse_class() {
+        const Token start = peek();
+        ++current_; // contextual `class` identifier
+        const Token &name =
+            consume(TokenKind::Identifier, "expected class name after 'class'");
+        auto klass =
+            std::make_unique<ClassStatement>(location(start), name.lexeme);
+        consume(TokenKind::LeftBrace, "expected '{' after class name");
+        skip_separators();
+        while (!check(TokenKind::RightBrace)) {
+            if (check(TokenKind::EndOfFile))
+                fail("unterminated class body");
+            const Token method_start =
+                consume(TokenKind::Fn,
+                        "expected method declaration beginning with 'fn'");
+            std::string method_name;
+            std::string operator_name;
+            if (check(TokenKind::Identifier)) {
+                method_name = peek().lexeme;
+                ++current_;
+            } else {
+                operator_name = parse_operator_name();
+                method_name = "@operator:" + operator_name;
+            }
+            consume(TokenKind::LeftParen, "expected '(' after method name");
+            std::vector<std::string> parameters;
+            skip_inner_separators();
+            if (!check(TokenKind::RightParen)) {
+                do {
+                    parameters.push_back(consume(TokenKind::Identifier,
+                                                 "expected parameter name")
+                                             .lexeme);
+                    skip_inner_separators();
+                } while (match(TokenKind::Comma));
+            }
+            consume(TokenKind::RightParen, "expected ')' after parameters");
+            auto body = parse_block();
+            klass->methods.push_back(std::make_unique<FunctionStatement>(
+                location(method_start), std::move(method_name),
+                std::move(parameters), std::move(body),
+                std::move(operator_name)));
+            if (!check(TokenKind::RightBrace) &&
+                !check(TokenKind::StatementEnd))
+                fail("expected a statement separator");
+            skip_separators();
+        }
+        consume(TokenKind::RightBrace, "expected '}' after class body");
+        return klass;
+    }
+
+    std::string parse_operator_name() {
+        const TokenKind kind = peek().kind;
+        switch (kind) {
+        case TokenKind::Plus:
+        case TokenKind::Minus:
+        case TokenKind::Star:
+        case TokenKind::Slash:
+        case TokenKind::Percent:
+        case TokenKind::Less:
+        case TokenKind::LessEqual:
+        case TokenKind::Greater:
+        case TokenKind::GreaterEqual:
+        case TokenKind::EqualEqual:
+        case TokenKind::NotEqual: {
+            const std::string name = peek().lexeme;
+            ++current_;
+            return name;
+        }
+        case TokenKind::LeftBracket:
+            ++current_;
+            consume(TokenKind::RightBracket, "expected ']' in index method");
+            if (match(TokenKind::Assign))
+                return "[]=";
+            return "[]";
+        default:
+            fail("expected an operator method name");
+        }
+    }
+
     StatementPtr parse_return(const Token &start) {
         if (check(TokenKind::StatementEnd) || check(TokenKind::RightBrace) ||
             check(TokenKind::EndOfFile)) {
@@ -178,8 +263,9 @@ class Parser {
                                                          std::move(expression));
         }
         if (dynamic_cast<VariableExpression *>(expression.get()) == nullptr &&
-            dynamic_cast<IndexExpression *>(expression.get()) == nullptr) {
-            fail("left side of assignment must be a name or array index",
+            dynamic_cast<IndexExpression *>(expression.get()) == nullptr &&
+            dynamic_cast<MemberExpression *>(expression.get()) == nullptr) {
+            fail("left side of assignment must be a name, property, or index",
                  ParseErrorCategory::InvalidAssignmentTarget);
         }
         auto value = parse_expression();
@@ -259,8 +345,9 @@ class Parser {
         auto expression = parse_primary();
         for (;;) {
             if (match(TokenKind::LeftParen)) {
+                const SourceLocation expression_location = expression->location;
                 auto call = std::make_unique<CallExpression>(
-                    expression->location, std::move(expression));
+                    expression_location, std::move(expression));
                 skip_inner_separators();
                 if (!check(TokenKind::RightParen)) {
                     do {
@@ -271,11 +358,18 @@ class Parser {
                 consume(TokenKind::RightParen, "expected ')' after arguments");
                 expression = std::move(call);
             } else if (match(TokenKind::LeftBracket)) {
+                const SourceLocation expression_location = expression->location;
                 auto index = parse_expression();
                 consume(TokenKind::RightBracket, "expected ']' after index");
                 expression = std::make_unique<IndexExpression>(
-                    expression->location, std::move(expression),
+                    expression_location, std::move(expression),
                     std::move(index));
+            } else if (match(TokenKind::Dot)) {
+                const SourceLocation expression_location = expression->location;
+                const Token &member = consume(
+                    TokenKind::Identifier, "expected property name after '.'");
+                expression = std::make_unique<MemberExpression>(
+                    expression_location, std::move(expression), member.lexeme);
             } else {
                 break;
             }
