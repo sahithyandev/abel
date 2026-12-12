@@ -3,6 +3,8 @@
 declare module "@abel/wasm" {
   export function runNotebook(
     sources: string[],
+    modules?: Record<string, string>,
+    sourcePath?: string,
     options?: { baseUrl?: string },
   ): Promise<
     Array<{

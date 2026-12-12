@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace abel {
@@ -91,10 +93,17 @@ bool equal_values(const Value &left, const Value &right);
 
 class Runner {
   public:
-    Runner(std::ostream &output, std::shared_ptr<Environment> globals)
-        : globals_(std::move(globals)), environment_(globals_) {
-        (void)output;
-    }
+    using ModuleCache =
+        std::unordered_map<std::string, std::unordered_map<std::string, Value>>;
+    Runner(std::ostream &output, std::shared_ptr<Environment> globals,
+           Evaluator::ModuleLoader loader = {}, std::string source_path = {},
+           std::shared_ptr<ModuleCache> cache = std::make_shared<ModuleCache>(),
+           std::vector<std::shared_ptr<Program>> *programs = nullptr,
+           std::vector<std::shared_ptr<Runner>> *retained_runners = nullptr)
+        : globals_(std::move(globals)), environment_(globals_),
+          loader_(std::move(loader)), source_path_(std::move(source_path)),
+          module_cache_(std::move(cache)), programs_(programs),
+          retained_runners_(retained_runners), output_(&output) {}
 
     Value run(const Program &program) {
         execute_statements(program.statements);
@@ -172,6 +181,86 @@ class Runner {
     }
 
     void execute(const Statement &statement) {
+        if (auto *import = dynamic_cast<const ImportStatement *>(&statement)) {
+            std::unordered_map<std::string, Value> exports;
+            if (import->path == "math") {
+                for (const auto *name : {"sum", "min", "max", "abs", "sqrt"})
+                    exports.emplace(name, lookup(name, statement.location));
+            } else {
+                if (!loader_ || source_path_.empty())
+                    fail(RuntimeErrorCategory::InvalidArgument,
+                         "file imports require a source file",
+                         statement.location);
+                const std::string key =
+                    (std::filesystem::path(source_path_).parent_path() /
+                     import->path)
+                        .lexically_normal()
+                        .string();
+                auto cached = module_cache_->find(key);
+                if (cached != module_cache_->end())
+                    exports = cached->second;
+                else {
+                    if (loading_.count(key))
+                        fail(RuntimeErrorCategory::InvalidArgument,
+                             "circular import", statement.location);
+                    loading_.insert(key);
+                    try {
+                        auto program = std::make_shared<Program>(
+                            parse(loader_(key, source_path_)));
+                        if (programs_)
+                            programs_->push_back(program);
+                        auto module_env =
+                            std::make_shared<Environment>(globals_);
+                        auto module_runner = std::make_shared<Runner>(
+                            *output_, globals_, loader_, key, module_cache_,
+                            programs_, retained_runners_);
+                        module_runner->environment_ = module_env;
+                        if (retained_runners_)
+                            retained_runners_->push_back(module_runner);
+                        module_runner->execute_statements(program->statements);
+                        for (const auto &item : program->statements) {
+                            std::string name;
+                            bool exported = false;
+                            if (auto *fn =
+                                    dynamic_cast<const FunctionStatement *>(
+                                        item.get())) {
+                                name = fn->name;
+                                exported = fn->exported;
+                            } else if (auto *klass =
+                                           dynamic_cast<const ClassStatement *>(
+                                               item.get())) {
+                                name = klass->name;
+                                exported = klass->exported;
+                            } else if (auto *assignment = dynamic_cast<
+                                           const AssignmentStatement *>(
+                                           item.get())) {
+                                if (auto *variable = dynamic_cast<
+                                        const VariableExpression *>(
+                                        assignment->target.get()))
+                                    name = variable->name;
+                                exported = assignment->exported;
+                            }
+                            if (exported && module_env->values.count(name))
+                                exports[name] = module_env->values.at(name);
+                        }
+                        loading_.erase(key);
+                        module_cache_->emplace(key, exports);
+                    } catch (...) {
+                        loading_.erase(key);
+                        throw;
+                    }
+                }
+            }
+            for (const auto &name : import->names) {
+                auto found = exports.find(name.first);
+                if (found == exports.end())
+                    fail(RuntimeErrorCategory::UndefinedName,
+                         "module does not export '" + name.first + "'",
+                         statement.location);
+                environment_->values[name.second] = found->second;
+            }
+            return;
+        }
         if (auto *block = dynamic_cast<const BlockStatement *>(&statement)) {
             execute_statements(block->statements);
             return;
@@ -284,6 +373,13 @@ class Runner {
         Value value;
     };
     std::shared_ptr<Environment> globals_, environment_;
+    Evaluator::ModuleLoader loader_;
+    std::string source_path_;
+    std::shared_ptr<ModuleCache> module_cache_;
+    std::vector<std::shared_ptr<Program>> *programs_;
+    std::vector<std::shared_ptr<Runner>> *retained_runners_;
+    std::ostream *output_ = nullptr;
+    static inline std::unordered_set<std::string> loading_;
     bool in_function_ = false;
     Value expression_value(const Expression &e) { return expression(e); }
     [[noreturn]] void fail(RuntimeErrorCategory category,
@@ -646,6 +742,11 @@ struct Evaluator::State {
     std::shared_ptr<Environment> globals;
     std::ostream *output;
     std::vector<std::shared_ptr<Program>> programs;
+    std::vector<std::shared_ptr<Runner>> module_runners;
+    ModuleLoader module_loader;
+    std::string source_path;
+    std::shared_ptr<Runner::ModuleCache> module_cache =
+        std::make_shared<Runner::ModuleCache>();
 };
 
 Evaluator::Evaluator(std::ostream &output) : state_(std::make_shared<State>()) {
@@ -728,13 +829,19 @@ Evaluator::Evaluator(std::ostream &output) : state_(std::make_shared<State>()) {
 }
 Evaluator::Evaluator() : Evaluator(std::cout) {}
 Value Evaluator::evaluate(const Program &program) {
-    return Runner(*state_->output, state_->globals).run(program);
+    return Runner(*state_->output, state_->globals, state_->module_loader,
+                  state_->source_path, state_->module_cache, &state_->programs,
+                  &state_->module_runners)
+        .run(program);
 }
 std::optional<Value> Evaluator::evaluate_repl(Program program) {
     auto retained = std::make_shared<Program>(std::move(program));
     state_->programs.push_back(retained);
     const auto result =
-        Runner(*state_->output, state_->globals).run_repl(*retained);
+        Runner(*state_->output, state_->globals, state_->module_loader,
+               state_->source_path, state_->module_cache, &state_->programs,
+               &state_->module_runners)
+            .run_repl(*retained);
     return result;
 }
 Value Evaluator::evaluate(std::string_view source) {
@@ -747,6 +854,12 @@ const Value &Evaluator::lookup(const std::string &name) const {
     if (found == state_->globals->values.end())
         throw std::out_of_range("unknown global name");
     return found->second;
+}
+void Evaluator::set_module_loader(ModuleLoader loader) {
+    state_->module_loader = std::move(loader);
+}
+void Evaluator::set_source_path(std::string path) {
+    state_->source_path = std::move(path);
 }
 
 } // namespace abel

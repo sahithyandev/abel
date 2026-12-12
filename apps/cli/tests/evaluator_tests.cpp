@@ -5,6 +5,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 
 namespace {
 using namespace abel;
@@ -213,6 +214,61 @@ void test_repl_evaluation() {
     require(second && second->as_number() == 21,
             "REPL preserves state between cells");
 }
+
+void test_imports_exports_and_module_cache() {
+    std::ostringstream output;
+    Evaluator evaluator(output);
+    evaluator.set_source_path("/project/main.abel");
+    int loads = 0;
+    evaluator.set_module_loader(
+        [&](const std::string &path, const std::string &) {
+            ++loads;
+            require(path == "/project/stats.abel", "resolved module path");
+            return std::string("hidden = 99\nexport fn twice(value) { return "
+                               "value * 2 }\nexport answer = 21\n");
+        });
+    evaluator.evaluate(R"abel(
+        from "./stats.abel" import twice as double, answer
+        first = double(answer)
+        from "./stats.abel" import twice
+        second = twice(first)
+        from "math" import sqrt as root
+        root_value = root(81)
+    )abel");
+    require(number(evaluator, "first") == 42 &&
+                number(evaluator, "second") == 84,
+            "imported functions and values");
+    require(number(evaluator, "root_value") == 9, "built-in math module");
+    require(loads == 1, "module source is loaded once");
+    require_error(
+        [&] { evaluator.evaluate("from \"./stats.abel\" import hidden"); },
+        RuntimeErrorCategory::UndefinedName, 1, 1);
+}
+
+void test_nested_and_circular_imports() {
+    Evaluator nested;
+    nested.set_source_path("/project/main.abel");
+    nested.set_module_loader([](const std::string &path, const std::string &) {
+        if (path == "/project/outer.abel")
+            return std::string("from \"./inner.abel\" import value\nexport "
+                               "answer = value + 1\n");
+        if (path == "/project/inner.abel")
+            return std::string("export value = 41\n");
+        throw std::runtime_error("unexpected module path");
+    });
+    nested.evaluate("from \"./outer.abel\" import answer\nresult = answer");
+    require(number(nested, "result") == 42, "nested module imports");
+
+    Evaluator cyclic;
+    cyclic.set_source_path("/project/main.abel");
+    cyclic.set_module_loader([](const std::string &path, const std::string &) {
+        if (path == "/project/a.abel")
+            return std::string("from \"./b.abel\" import b\nexport a = 1");
+        return std::string("from \"./a.abel\" import a\nexport b = 2");
+    });
+    require_error([&] { cyclic.evaluate("from \"./a.abel\" import a"); },
+                  RuntimeErrorCategory::InvalidArgument, 1, 1);
+}
 } // namespace
 
 int main() {
@@ -223,6 +279,8 @@ int main() {
     test_equality_and_short_circuit();
     test_errors();
     test_repl_evaluation();
+    test_imports_exports_and_module_cache();
+    test_nested_and_circular_imports();
     std::cout << "Evaluator tests passed\n";
     return EXIT_SUCCESS;
 }

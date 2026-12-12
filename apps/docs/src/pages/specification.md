@@ -105,6 +105,9 @@ The following words are keywords in v0.1 and cannot be used as identifiers:
 - `true`
 - `while`
 
+The words `export`, `from`, `import`, and `as` are contextual module syntax,
+not reserved identifiers.
+
 ### 3.4 Comments and statement endings
 
 `//` starts a comment that continues to the end of the line.
@@ -407,7 +410,28 @@ The following functions are provided by the initial runtime:
 Calling a built-in with an unsupported type, an empty array where an element is
 required, or an invalid numeric value is a runtime error.
 
-## 9. Errors
+## 9. Modules
+
+Modules are loaded from quoted file paths relative to the importing source
+file. A module exposes only declarations marked with `export`:
+
+```abel
+// stats.abel
+export fn mean(values) {
+    return sum(values) / length(values)
+}
+
+// main.abel
+from "./stats.abel" import mean as average
+print(average([2, 4, 6]))
+```
+
+Functions, classes, and variable assignments may be exported. A module is
+evaluated once per program run; subsequent imports reuse its exported values.
+Circular imports and imports without a source file location are errors. The
+built-in `math` module exposes `sum`, `min`, `max`, `abs`, and `sqrt`.
+
+## 10. Errors
 
 Errors are either syntax errors or runtime errors.
 
@@ -423,7 +447,7 @@ Diagnostics must include, when available:
 The exact wording of diagnostics is not normative, but the error category and
 the condition that caused it are observable behavior.
 
-## 10. Compatibility policy
+## 11. Compatibility policy
 
 This section is normative.
 
@@ -453,13 +477,12 @@ language generation.
 Abel v0.1 does not define a script-level version header. Version selection and
 opt-in compatibility modes may be introduced when Abel reaches 1.0.
 
-## 11. Non-normative roadmap
+## 12. Non-normative roadmap
 
 The following features may be considered later and are not guaranteed:
 
 - multidimensional arrays and matrix operations;
 - slicing and broadcasting;
-- modules and imports;
 - a larger numerical standard library;
 - static types;
 - anonymous functions and closures;
@@ -470,7 +493,7 @@ The following features may be considered later and are not guaranteed:
 Future proposals must describe their compatibility impact before becoming part
 of a normative language version.
 
-## 12. Complete example
+## 13. Complete example
 
 ```abel
 fn mean(values) {

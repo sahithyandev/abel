@@ -92,6 +92,8 @@ class RuntimeError : public std::runtime_error {
 
 class Evaluator {
   public:
+    using ModuleLoader = std::function<std::string(
+        const std::string &path, const std::string &importer)>;
     explicit Evaluator(std::ostream &output);
     Evaluator();
 
@@ -99,6 +101,8 @@ class Evaluator {
     std::optional<Value> evaluate_repl(Program program);
     Value evaluate(std::string_view source);
     const Value &lookup(const std::string &name) const;
+    void set_module_loader(ModuleLoader loader);
+    void set_source_path(std::string path);
 
   private:
     struct State;

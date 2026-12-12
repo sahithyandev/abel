@@ -112,6 +112,7 @@ struct AssignmentStatement final : Statement {
           value(std::move(value)) {}
     ExpressionPtr target;
     ExpressionPtr value;
+    bool exported = false;
 };
 
 struct IfStatement final : Statement {
@@ -155,6 +156,7 @@ struct FunctionStatement final : Statement {
     std::vector<std::string> parameters;
     std::unique_ptr<BlockStatement> body;
     std::string operator_name;
+    bool exported = false;
 };
 
 struct ClassStatement final : Statement {
@@ -162,6 +164,15 @@ struct ClassStatement final : Statement {
         : Statement(location), name(std::move(name)) {}
     std::string name;
     std::vector<std::unique_ptr<FunctionStatement>> methods;
+    bool exported = false;
+};
+
+struct ImportStatement final : Statement {
+    ImportStatement(SourceLocation location, std::string path,
+                    std::vector<std::pair<std::string, std::string>> names)
+        : Statement(location), path(std::move(path)), names(std::move(names)) {}
+    std::string path;
+    std::vector<std::pair<std::string, std::string>> names;
 };
 
 struct ReturnStatement final : Statement {

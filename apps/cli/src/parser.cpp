@@ -74,6 +74,38 @@ class Parser {
     }
 
     StatementPtr parse_statement() {
+        if (check(TokenKind::Identifier) && peek().lexeme == "from" &&
+            look(1).kind == TokenKind::String)
+            return parse_import();
+        if (check(TokenKind::Identifier) && peek().lexeme == "export" &&
+            look(1).kind != TokenKind::Assign) {
+            const Token start = peek();
+            ++current_;
+            StatementPtr statement;
+            if (match(TokenKind::Fn))
+                statement = parse_function(previous());
+            else if (check(TokenKind::Identifier) && peek().lexeme == "class" &&
+                     look(1).kind == TokenKind::Identifier)
+                statement = parse_class();
+            else
+                statement = parse_expression_or_assignment();
+            auto *assignment =
+                dynamic_cast<AssignmentStatement *>(statement.get());
+            auto *function = dynamic_cast<FunctionStatement *>(statement.get());
+            auto *klass = dynamic_cast<ClassStatement *>(statement.get());
+            if (assignment)
+                assignment->exported = true;
+            else if (function)
+                function->exported = true;
+            else if (klass)
+                klass->exported = true;
+            else
+                throw ParseError(
+                    ParseErrorCategory::UnexpectedToken,
+                    "export must precede a function, class, or assignment",
+                    start.line, start.column);
+            return statement;
+        }
         if (match(TokenKind::LeftBrace))
             return parse_block_after_open(previous());
         if (match(TokenKind::If))
@@ -90,6 +122,31 @@ class Parser {
         if (match(TokenKind::Return))
             return parse_return(previous());
         return parse_expression_or_assignment();
+    }
+
+    StatementPtr parse_import() {
+        const Token start = peek();
+        ++current_;
+        const Token &path = consume(TokenKind::String,
+                                    "expected quoted module path after 'from'");
+        if (!check(TokenKind::Identifier) || peek().lexeme != "import")
+            fail("expected 'import' after module path");
+        ++current_;
+        std::vector<std::pair<std::string, std::string>> names;
+        do {
+            const std::string name =
+                consume(TokenKind::Identifier, "expected imported name").lexeme;
+            std::string alias = name;
+            if (check(TokenKind::Identifier) && peek().lexeme == "as") {
+                ++current_;
+                alias =
+                    consume(TokenKind::Identifier, "expected alias after 'as'")
+                        .lexeme;
+            }
+            names.emplace_back(name, alias);
+        } while (match(TokenKind::Comma));
+        return std::make_unique<ImportStatement>(
+            location(start), decode_string(path.lexeme), std::move(names));
     }
 
     std::unique_ptr<BlockStatement> parse_block() {

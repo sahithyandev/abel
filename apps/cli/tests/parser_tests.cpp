@@ -117,6 +117,44 @@ void test_assignments_and_separators() {
     as<IndexExpression>(*indexed.target, "indexed assignment target");
 }
 
+void test_module_syntax_and_contextual_names() {
+    const Program program = parse(R"abel(
+        export fn mean(values) { return sum(values) / length(values) }
+        export class Point { fn init(x) { value = x } }
+        export answer = 42
+        from "./math.abel" import mean as average, answer
+        export = 1
+        from = "ordinary variable"
+    )abel");
+    require(program.statements.size() == 6, "module statement count");
+    require(as<FunctionStatement>(*program.statements[0], "exported function")
+                .exported,
+            "function export marker");
+    require(
+        as<ClassStatement>(*program.statements[1], "exported class").exported,
+        "class export marker");
+    require(as<AssignmentStatement>(*program.statements[2], "exported value")
+                .exported,
+            "assignment export marker");
+    const auto &import =
+        as<ImportStatement>(*program.statements[3], "named import");
+    require(import.path == "./math.abel" && import.names.size() == 2,
+            "import path and names");
+    require(import.names[0] == std::make_pair(std::string("mean"),
+                                              std::string("average")) &&
+                import.names[1] == std::make_pair(std::string("answer"),
+                                                  std::string("answer")),
+            "import aliases");
+    require(as<AssignmentStatement>(*program.statements[4],
+                                    "contextual export identifier")
+                    .target != nullptr,
+            "export remains usable as an identifier");
+    require(as<AssignmentStatement>(*program.statements[5],
+                                    "contextual from identifier")
+                    .target != nullptr,
+            "from remains usable as an identifier");
+}
+
 template <typename Function>
 void require_error(Function function, ParseErrorCategory category,
                    std::size_t line, std::size_t column) {
@@ -156,6 +194,7 @@ int main() {
     test_precedence_and_postfix();
     test_statements();
     test_assignments_and_separators();
+    test_module_syntax_and_contextual_names();
     test_errors();
     std::cout << "Parser tests passed\n";
     return EXIT_SUCCESS;
