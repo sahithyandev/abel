@@ -5,10 +5,7 @@ fn greet(name: &str) -> String {
 }
 
 #[tauri::command]
-fn allow_notebook_directory(
-    app: tauri::AppHandle,
-    notebook_path: String,
-) -> Result<(), String> {
+fn allow_notebook_directory(app: tauri::AppHandle, notebook_path: String) -> Result<(), String> {
     use tauri_plugin_fs::FsExt;
 
     let path = std::path::Path::new(&notebook_path);

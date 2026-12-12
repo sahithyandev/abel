@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Abel app icon</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --paper: #15151a;
+        --panel: #1e1f26;
+        --line: #3d3d45;
+        --ink: #f3f0df;
+        --muted: #b9b6aa;
+        --lime: #d7ff3f;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          15px/1.55 "Avenir Next",
+          "Trebuchet MS",
+          sans-serif;
+      }
+      main {
+        width: min(100% - 40px, 1080px);
+        margin: 64px auto;
+      }
+      header {
+        max-width: 640px;
+        margin-bottom: 34px;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font:
+          500 clamp(36px, 6vw, 58px)/1 Georgia,
+          serif;
+        letter-spacing: -0.05em;
+      }
+      header p,
+      .note {
+        color: var(--muted);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 16px;
+      }
+      article {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--panel);
+      }
+      .preview {
+        display: grid;
+        place-items: center;
+        min-height: 210px;
+        padding: 28px;
+        background: var(--paper);
+      }
+      .preview img {
+        display: block;
+        width: 100%;
+        max-width: 370px;
+        height: auto;
+      }
+      .details {
+        padding: 18px 20px 20px;
+      }
+      h2 {
+        margin: 0;
+        font-size: 19px;
+        line-height: 1.2;
+      }
+      .details p {
+        margin: 7px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .icon-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 17px;
+      }
+      .icon {
+        display: grid;
+        place-items: center;
+        width: 58px;
+        height: 58px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--paper);
+      }
+      .icon img {
+        width: 46px;
+        height: 46px;
+        object-fit: contain;
+      }
+      .icon-label {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .sizes {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-left: auto;
+      }
+      .sizes img {
+        display: block;
+      }
+      .sizes img:nth-child(1) {
+        width: 16px;
+        height: 16px;
+      }
+      .sizes img:nth-child(2) {
+        width: 24px;
+        height: 24px;
+      }
+      .sizes img:nth-child(3) {
+        width: 32px;
+        height: 32px;
+      }
+      footer {
+        margin-top: 24px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      code {
+        color: var(--lime);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Abel app icon</h1>
+        <p>
+          The elliptic-curve crossbar initial, in Abel’s warm ivory, lime, and
+          charcoal palette.
+        </p>
+      </header>
+      <section class="grid" aria-label="Icon size previews">
+        <article>
+          <div class="preview">
+            <img
+              src="abel-icon.svg"
+              alt="Ivory serif A with a lime elliptic curve crossbar on charcoal"
+            />
+          </div>
+          <div class="details">
+            <h2>Favicon scale</h2>
+            <p>The mark stays legible in browser tabs.</p>
+            <div class="icon-row">
+              <span class="icon"><img src="abel-icon.svg" alt="" /></span
+              ><span class="icon-label">16, 24, 32 px</span
+              ><span class="sizes" aria-label="16, 24 and 32 pixel previews"
+                ><img src="abel-icon.svg" alt="" /><img
+                  src="abel-icon.svg"
+                  alt="" /><img src="abel-icon.svg" alt=""
+              /></span>
+            </div>
+          </div>
+        </article>
+        <article>
+          <div class="preview">
+            <img
+              src="abel-icon.svg"
+              alt="Ivory serif A with a lime elliptic curve crossbar on charcoal"
+            />
+          </div>
+          <div class="details">
+            <h2>Desktop scale</h2>
+            <p>
+              Generated PNG, ICO, and ICNS assets use the same icon artwork.
+            </p>
+            <div class="icon-row">
+              <span class="icon"><img src="abel-icon.svg" alt="" /></span
+              ><span class="icon-label">128, 256, 512 px</span
+              ><span class="sizes" aria-label="48, 72 and 96 pixel previews"
+                ><img src="abel-icon.svg" alt="" /><img
+                  src="abel-icon.svg"
+                  alt="" /><img src="abel-icon.svg" alt=""
+              /></span>
+            </div>
+          </div>
+        </article>
+        <article></article>
+      </section>
+      <footer>
+        Open this file locally in a browser to inspect the icon at common sizes.
+      </footer>
+    </main>
+  </body>
+</html>
