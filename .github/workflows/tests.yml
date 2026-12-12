@@ -43,4 +43,4 @@ jobs:
           bun install --cwd apps/docs --frozen-lockfile
 
       - name: Run all tests
-        run: make test-all
+        run: make test
