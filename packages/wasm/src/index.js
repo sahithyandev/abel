@@ -39,12 +39,43 @@ export async function runNotebook(
   sourcePath = "untitled.abelnb",
   options,
 ) {
+  if (
+    !Array.isArray(sources) ||
+    sources.some((source) => typeof source !== "string")
+  ) {
+    throw new TypeError("runNotebook sources must be an array of strings");
+  }
+  if (!modules || typeof modules !== "object" || Array.isArray(modules)) {
+    throw new TypeError(
+      "runNotebook modules must be an object of path/source strings",
+    );
+  }
+  for (const [path, source] of Object.entries(modules)) {
+    if (typeof path !== "string" || typeof source !== "string") {
+      throw new TypeError(
+        "runNotebook module paths and sources must be strings",
+      );
+    }
+  }
+  if (typeof sourcePath !== "string") {
+    throw new TypeError(
+      `runNotebook sourcePath must be a string (received ${typeof sourcePath})`,
+    );
+  }
   const runtime = await createAbelRuntime(options);
-  const cells = runtime.runNotebook(
+  const apiVersion = runtime.moduleApiVersion?.();
+  if (apiVersion !== 1) {
+    throw new Error(
+      `Incompatible Abel WASM runtime API (expected 1, received ${apiVersion ?? "unknown"}); rebuild with make wasm and restart make desktop`,
+    );
+  }
+  const entries = Object.entries(modules);
+  const cells = runtime.runNotebook({
     sources,
-    new Map(Object.entries(modules)),
+    modulePaths: entries.map(([path]) => path),
+    moduleSources: entries.map(([, source]) => source),
     sourcePath,
-  );
+  });
   return Array.from(cells, (cell) => ({
     ok: cell.ok,
     output: cell.output,

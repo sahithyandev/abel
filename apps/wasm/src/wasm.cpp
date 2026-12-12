@@ -6,10 +6,13 @@
 
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace abel::wasm {
+
+int module_api_version() { return 1; }
 
 struct ErrorResult {
     std::string category;
@@ -133,13 +136,29 @@ run_notebook_with_modules(const std::vector<std::string> &sources,
     return results;
 }
 
-std::vector<NotebookCellResult>
-run_notebook_js(emscripten::val sources, emscripten::val modules,
-                const std::string &source_path) {
-    auto module_map = modules.as<std::map<std::string, std::string>>();
+std::vector<NotebookCellResult> run_notebook_js(emscripten::val request) {
+    const auto sources_value = request["sources"];
+    const auto paths_value = request["modulePaths"];
+    const auto contents_value = request["moduleSources"];
+    const auto source_path_value = request["sourcePath"];
+    if (!sources_value.isArray() || !paths_value.isArray() ||
+        !contents_value.isArray())
+        throw std::runtime_error("notebook runtime request arrays are invalid");
+    if (!source_path_value.isString())
+        throw std::runtime_error(
+            "notebook runtime sourcePath must be a string");
+    const auto paths = emscripten::vecFromJSArray<std::string>(paths_value);
+    const auto contents =
+        emscripten::vecFromJSArray<std::string>(contents_value);
+    if (paths.size() != contents.size())
+        throw std::runtime_error(
+            "module path/source arrays have different lengths");
+    std::map<std::string, std::string> module_map;
+    for (std::size_t i = 0; i < paths.size(); ++i)
+        module_map.emplace(paths[i], contents[i]);
     return run_notebook_with_modules(
-        emscripten::vecFromJSArray<std::string>(sources), module_map,
-        source_path);
+        emscripten::vecFromJSArray<std::string>(sources_value), module_map,
+        source_path_value.as<std::string>());
 }
 
 } // namespace abel::wasm
@@ -163,7 +182,7 @@ EMSCRIPTEN_BINDINGS(abel_wasm) {
         .field("error", &abel::wasm::NotebookCellResult::error);
     emscripten::register_vector<abel::wasm::NotebookCellResult>(
         "NotebookCellResultVector");
-    emscripten::register_map<std::string, std::string>("StringMap");
     emscripten::function("run", &abel::wasm::run);
+    emscripten::function("moduleApiVersion", &abel::wasm::module_api_version);
     emscripten::function("runNotebook", &abel::wasm::run_notebook_js);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import { open, save, message as showMessage } from "@tauri-apps/plugin-dialog";
 import { exists, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { runNotebook } from "@abel/wasm";
@@ -184,9 +185,9 @@ function App() {
           : `Cell ${failed + 1} needs attention`,
       );
     } catch (error) {
-      setMessage(
-        `Runtime unavailable: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      console.error("Notebook evaluation failed", error);
+      const details = error instanceof Error ? error.message : String(error);
+      setMessage(`Runtime unavailable: ${details}`);
     } finally {
       setRunning(false);
     }
@@ -239,6 +240,7 @@ function App() {
     try {
       setPersisting(true);
       setMessage("Saving…");
+      await invoke("allow_notebook_directory", { notebookPath: path });
       await writeTextFile(path, notebookPayload(notebook));
       setCurrentPath(path);
       setFilename(filenameFromPath(path));
@@ -324,6 +326,7 @@ function App() {
     try {
       setPersisting(true);
       setMessage("Opening…");
+      await invoke("allow_notebook_directory", { notebookPath: selectedPath });
       const parsed = parseNotebook(await readTextFile(selectedPath));
       setNotebook(parsed);
       setFilename(filenameFromPath(selectedPath));
